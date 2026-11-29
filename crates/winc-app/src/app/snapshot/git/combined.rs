@@ -356,6 +356,24 @@ fn side_by_side_sections_align_both_sides() {
     }
 }
 
+/// 有一段文件过大不能断行时，开启自动换行提示文件过大，同差异标签。
+#[test]
+fn word_wrap_notice_reports_a_section_too_large_to_wrap() {
+    let Some((mut app, root)) = git_app("git-combined-wrap-large", true) else {
+        return;
+    };
+    let lines = winc_editor::diff_view::WRAP_LINES;
+    std::fs::write(root.join("src/huge.rs"), "x\n".repeat(lines)).unwrap();
+    app.git_refresh();
+    assert!(app.run_action(Action::GitShowAllChanges));
+    paint(&mut app);
+    app.settings_toggle(Setting::WordWrap);
+    assert_eq!(
+        app.status.message.as_deref(),
+        Some("文件过大，无法自动换行")
+    );
+}
+
 /// 第 `i` 段的差异（借用 `app` 的另一份写法，方便在可变借用之后再取）。
 fn view_of(app: &App, i: usize) -> &winc_editor::diff_view::DiffView {
     view(app, i)
