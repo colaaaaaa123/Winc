@@ -389,16 +389,23 @@ impl App {
             self.gutter_width(),
             status_height,
         );
-        // 差异标签：查找条放在差异的标题栏下面，不遮住标题栏右端的按钮。
-        let diff = self.editor.active().and_then(|d| d.diff.as_deref());
-        if let Some(view) = diff.filter(|_| self.layout.search.h > 0.0) {
-            self.layout.search.y += crate::app::diff::diff_top(view);
-        }
 
         self.place_git_panel();
         self.place_terminal();
         self.place_window_controls();
         self.place_panes();
+        // 查找条放在差异标题栏下面，「未提交的更改」（含换进某一段期间）放在工具栏和段头下面，
+        // 不遮住按钮。拆分时窗格会重新放置查找条，因此在窗格之后下移。
+        let doc = self.editor.active().map(|d| d.id);
+        let top = if self.combined_tab().is_some_and(|t| Some(t.doc) == doc) {
+            Some(crate::app::diff::DIFF_HEADER + crate::app::git::combined::SECTION_ROW)
+        } else {
+            let diff = self.editor.active().and_then(|d| d.diff.as_deref());
+            diff.map(crate::app::diff::diff_top)
+        };
+        if let Some(top) = top.filter(|_| self.layout.search.h > 0.0) {
+            self.layout.search.y += top;
+        }
         self.place_editor_parts();
         // 依附于触发位置的浮层在终端、窗格都排好以后再放。
         self.place_places();

@@ -322,6 +322,32 @@ fn the_minimap_leaves_the_combined_toolbar_alone() {
     assert!(app.combined_focus().is_some());
 }
 
+/// 查找条不遮住「未提交的更改」的工具栏和段头，拆分窗格后也是。
+#[test]
+fn the_find_bar_leaves_the_combined_toolbar_alone() {
+    let Some((mut app, _root)) = git_app("git-combined-find-bar", true) else {
+        return;
+    };
+    assert!(app.run_action(Action::GitShowAllChanges));
+    assert!(app.run_action(Action::Find));
+    let check = |app: &mut App| {
+        paint(app);
+        assert!(app.bars.find.open);
+        for target in [CombinedHit::Next, CombinedHit::Header(0)] {
+            let (rect, _) = (app.hits.combined.iter())
+                .find(|(_, h)| *h == target)
+                .unwrap();
+            let overlap = rect.intersect(app.layout.search);
+            assert!(overlap.w <= 0.0 || overlap.h <= 0.0, "{target:?}");
+        }
+    };
+    check(&mut app);
+    app.run_action(Action::SplitRight);
+    assert!(app.run_action(Action::GitShowAllChanges));
+    assert!(app.editor.panes.is_split());
+    check(&mut app);
+}
+
 /// 并排时两侧按改动对齐：每处更改占两侧中较多的行数，较短的一侧在下面留空，更改之后两侧
 /// 逐行对应；切换单栏、并排时各段跟着换。自动换行按设置给各段断行。
 #[test]
