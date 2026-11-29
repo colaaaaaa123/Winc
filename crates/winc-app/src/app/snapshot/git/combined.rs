@@ -396,6 +396,46 @@ fn find_walks_matches_across_files() {
     assert_eq!(selected(&app), [section_of(&app, "src/big_2.rs")]);
 }
 
+/// 「只显示匹配的行」和「选择所有查找结果」同差异标签一样不可用，查找和滚动位置不变；在别的标签
+/// 开启的筛选在这里关闭时也不滚动。
+#[test]
+fn find_options_leave_combined_find_alone() {
+    let Some((mut app, root)) = git_app("git-combined-find-options", true) else {
+        return;
+    };
+    add_big_files(&root);
+    app.git_refresh();
+    assert!(app.run_action(Action::GitShowAllChanges));
+    paint(&mut app);
+    assert!(app.run_action(Action::Find));
+    app.bars.find.input.set_text("line_30 ");
+    app.bars.search.query = "line_30 ".into();
+    app.search_changed();
+    paint(&mut app);
+    let state = |app: &App| {
+        let search = &app.bars.search;
+        let found = (search.current_match(), search.total_matches());
+        (found, scroll(app), app.focus)
+    };
+    let before = state(&app);
+    app.run_action(Action::FilterLines);
+    assert!(!app.bars.find.filter_lines);
+    assert!(!app.run_action(Action::SelectAllMatches));
+    paint(&mut app);
+    assert_eq!(state(&app), before);
+
+    app.open_path(&root.join("src/main.rs"));
+    paint(&mut app);
+    app.run_action(Action::FilterLines);
+    assert!(app.bars.find.filter_lines);
+    assert!(app.run_action(Action::GitShowAllChanges));
+    paint(&mut app);
+    let at = scroll(&app);
+    assert!(at > 0.0);
+    app.close_search();
+    assert_eq!(scroll(&app), at);
+}
+
 /// 命令「Git：逐行追溯」在各段中打开能追溯的一侧，按段分别追溯；再执行一次关闭。
 #[test]
 fn blame_runs_for_each_section() {
