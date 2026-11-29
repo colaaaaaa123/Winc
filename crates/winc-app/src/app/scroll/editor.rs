@@ -300,14 +300,17 @@ impl App {
     /// 把当前文档的纵向和横向滚动位置限制在有效范围内；纵向上限见 [`Self::scroll_limit`]。
     pub(in crate::app) fn clamp_scroll(&mut self) {
         let max_scroll = self.scroll_limit();
+        // 「未提交的更改」的横向范围按各段的差异算，不按它自身不可见的文字。
+        let combined_x = self.combined_max_scroll_x();
 
         let Some(doc) = self.editor.active_mut() else {
             return;
         };
         set_scroll_line(doc, doc.scroll_line.clamp(0.0, max_scroll));
-        if doc.diff.is_some() {
+        if doc.diff.is_some() || combined_x.is_some() {
             // 差异的两侧共用一个横向滚动位置。
-            let max_x = self.diff_hscroll().map_or(0.0, |h| h.max);
+            let max_x = combined_x.or_else(|| self.diff_hscroll().map(|h| h.max));
+            let max_x = max_x.unwrap_or(0.0);
             if let Some(doc) = self.editor.active_mut() {
                 doc.scroll_x = doc.scroll_x.clamp(0.0, max_x);
             }

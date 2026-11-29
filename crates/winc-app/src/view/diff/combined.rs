@@ -33,9 +33,22 @@ pub(in crate::view) fn draw_combined(app: &mut App, frame: &mut Frame<'_>, index
     let header_rows = app.combined_header_rows();
     let mut hits: Vec<(Rect, CombinedHit)> = Vec::new();
     let mut section_hits = Vec::new();
+    let mut bars = Vec::new();
+    // 刷新、折叠以后共用的范围可能变小；其他窗格里的这个标签也在这里收紧。
+    let max_x = app.combined_max_scroll_x().unwrap_or(0.0);
+    let doc = &mut app.editor.documents[index];
+    doc.scroll_x = doc.scroll_x.min(max_x);
     let count = app.combined_tab().map_or(0, |t| t.sections.len());
     let y_of = |row: f64| parts.body.y + ((row - scroll) * f64::from(lh)) as f32;
     app.note_combined_hover();
+
+    // 视口顶边所在那一段的段头已经滚出去时，贴在顶边，看得出正在看哪个文件。段头的那一行
+    // 还没滚过顶边（顶边落在它上面的间隔里）时不贴：贴上的一份会和它本身叠在一起。
+    let gap = f64::from(app.combined_gap() / lh);
+    let current = (starts.iter().take(count)).rposition(|&s| s + gap < scroll);
+    // 下一段的间隔上来时把它顶上去。
+    let pinned = current.map(|i| (i, (y_of(starts[i + 1]) - SECTION_ROW).min(parts.body.y)));
+    let pinned_bottom = pinned.map_or(parts.body.y, |(_, y)| y + SECTION_ROW);
 
     for i in 0..count {
         let (top, bottom) = (y_of(starts[i]), y_of(starts[i + 1]));
@@ -48,6 +61,8 @@ pub(in crate::view) fn draw_combined(app: &mut App, frame: &mut Frame<'_>, index
         if app.combined_section_area(i).is_some() {
             app.update_combined_blame(i);
             app.draw_combined_section(i, |app| {
+                let bar = section_hscroll(app, index, (max_x, pinned_bottom));
+                bars.extend(app.combined_inside_id().zip(bar));
                 draw_section_body(app, frame, (index, i), &mut diff_hits)
             });
         }
@@ -77,14 +92,8 @@ pub(in crate::view) fn draw_combined(app: &mut App, frame: &mut Frame<'_>, index
         draw_section_header(app, frame, i, header, parts.body, false, &mut hits);
     }
 
-    // 视口顶边所在那一段的段头已经滚出去时，贴在顶边，看得出正在看哪个文件。段头的那一行
-    // 还没滚过顶边（顶边落在它上面的间隔里）时不贴：贴上的一份会和它本身叠在一起。
-    let gap = f64::from(app.combined_gap() / lh);
-    let current = (starts.iter().take(count)).rposition(|&s| s + gap < scroll);
-    if let Some(i) = current {
-        // 下一段的间隔上来时把它顶上去。
-        let next = y_of(starts[i + 1]);
-        let y = (next - SECTION_ROW).min(parts.body.y);
+    draw_section_hscroll(app, frame, index, &bars);
+    if let Some((i, y)) = pinned {
         let header = Rect::new(parts.body.x, y, parts.body.w, SECTION_ROW);
         draw_section_header(app, frame, i, header, parts.body, true, &mut hits);
     }
@@ -104,6 +113,8 @@ pub(in crate::view) fn draw_combined(app: &mut App, frame: &mut Frame<'_>, index
     app.hits.combined = hits;
     if let Some(tab) = app.git.combined.as_mut() {
         tab.section_hits = section_hits;
+        let drawn = |bar: DiffHScroll| [LEFT, RIGHT].map(|side| Some(bar.thumb(side, 0.0)?.0));
+        tab.section_bars = bars.iter().map(|&(id, bar)| (id, drawn(bar))).collect();
     }
 }
 
@@ -174,6 +185,38 @@ fn draw_section_body(
     hits.extend(split::hit(&parts));
     app.pointer.hover = hover;
     app.editor.documents[index].diff = Some(view);
+}
+
+/// 换进标签的这一段（第 `index` 个文档）的水平滚动条，按各段共用的范围和吸顶段头的底边。
+fn section_hscroll(app: &App, index: usize, (max_x, top): (f32, f32)) -> Option<DiffHScroll> {
+    let view = app.editor.documents[index].diff.as_deref()?;
+    let tab_width = app.editor.active_tab_width();
+    let bars = DiffHScroll::of(&app.diff_parts(view), view, app.metrics.cell, tab_width);
+    Some(bars.shared(max_x, top))
+}
+
+/// 在各段露出部分的底边绘制水平滚动条，滑块同步移动。每侧的显示状态只有一份：只登记鼠标所在
+/// 那一段（不在任何一段上时取第一段）的轨道。
+fn draw_section_hscroll(
+    app: &mut App,
+    frame: &mut Frame<'_>,
+    index: usize,
+    bars: &[(u32, DiffHScroll)],
+) {
+    let doc = &app.editor.documents[index];
+    let (owner, scroll_x) = (doc.id.0, doc.scroll_x);
+    let (x, y) = app.mouse();
+    for (side, (area, _)) in DIFF_HSCROLL.into_iter().enumerate() {
+        let thumbs: Vec<(Rect, Rect)> = (bars.iter())
+            .filter_map(|(_, bar)| bar.thumb(side, scroll_x))
+            .collect();
+        let hovered = thumbs.iter().find(|(track, _)| track.contains(x, y));
+        let track = hovered.or(thumbs.first()).map(|&(track, _)| track);
+        let look = app.scrollbar_look(area, owner, scroll_x, track);
+        for (_, thumb) in thumbs {
+            draw_thumb(frame, &app.palette, thumb, look);
+        }
+    }
 }
 
 /// 绘制第 `i` 段的段头（在 `rect`，裁到 `clip`），排法同提交视图的文件行：左边是折叠箭头、

@@ -26,6 +26,7 @@ use winit::event::MouseButton;
 mod blame;
 mod commit;
 mod find;
+mod hscroll;
 
 use commit::Arrival;
 pub(crate) use commit::Source;
@@ -163,6 +164,8 @@ pub(crate) struct CombinedTab {
     pub(crate) hovered: Option<usize>,
     /// 各段上一帧画出的差异部件（展开、勾选、「»」、逐行追溯等），换进标签时交给差异使用。
     pub(crate) section_hits: Vec<(usize, Vec<(Rect, DiffTarget)>)>,
+    /// 各段（按编号）上一帧画出了滑块的水平滚动条轨道：换进标签时按它命中，同 `section_hits`。
+    pub(crate) section_bars: Vec<(u32, [Option<Rect>; 2])>,
     /// 各段内容的代数：有段换了内容、增减了段时加一，查找据此重新开始。
     generation: u64,
     /// 查找用的快照（见 [`App::update_combined_find`]）。
@@ -469,6 +472,7 @@ impl App {
         let doc = &mut self.editor.documents[index];
         let id = doc.id;
         doc.diff = None;
+        doc.scroll_x = 0.0;
         self.git.diff_tabs.remove(&id);
         // 各段的编号从头开始：此前按编号记下的逐行追溯不再适用。
         self.git.blame.forget(id);
@@ -487,6 +491,7 @@ impl App {
             pressed: None,
             hovered: None,
             section_hits: Vec::new(),
+            section_bars: Vec::new(),
             generation: 0,
             find: None,
             found: None,

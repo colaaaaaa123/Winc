@@ -1312,12 +1312,13 @@ impl App {
         diff_parts(self.layout.editor, view, self.metrics.cell, share)
     }
 
-    /// 返回当前差异标签的横向滚动范围和轨道；当前标签不是差异时返回 `None`。
+    /// 返回当前差异标签的横向滚动范围和轨道（合并差异的段按各段共用的）；不是差异时返回 `None`。
     pub(crate) fn diff_hscroll(&self) -> Option<DiffHScroll> {
         let view = self.editor.active()?.diff.as_deref()?;
         let parts = self.diff_parts(view);
         let tab_width = self.editor.active_tab_width();
-        Some(DiffHScroll::of(&parts, view, self.metrics.cell, tab_width))
+        let bars = DiffHScroll::of(&parts, view, self.metrics.cell, tab_width);
+        Some(self.combined_hscroll(bars))
     }
 }
 

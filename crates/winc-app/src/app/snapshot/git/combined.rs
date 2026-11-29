@@ -111,6 +111,50 @@ fn dragging_a_combined_ribbon_moves_all_sections_and_diff_tabs() {
     assert_eq!(after, [include_x(&app.hits.diff); 2]);
 }
 
+/// 有一行比文字区宽时，标签可以横向滚动，竖直滚动后横向位置不变；段的底边有水平滚动条，拖动
+/// 滑块接着横向滚动。
+#[test]
+fn wide_sections_scroll_sideways_with_their_own_scrollbars() {
+    use crate::app::scroll::ScrollTarget;
+    let Some((mut app, root)) = git_app("git-combined-hscroll", true) else {
+        return;
+    };
+    let main = root.join("src/main.rs");
+    let text = std::fs::read_to_string(&main).unwrap();
+    let wide = format!("let wide = \"{}\";\n", "x".repeat(400));
+    std::fs::write(&main, text.replacen("let value_6 = 6;\n", &wide, 1)).unwrap();
+    app.git_refresh();
+    assert!(app.run_action(Action::GitShowAllChanges));
+    paint(&mut app);
+    let i = section_of(&app, "src/main.rs");
+    let (area, _) = app.combined_section_area(i).unwrap();
+    let body = app.combined_parts().body;
+    let at = (
+        body.x + body.w * 0.75,
+        area.y + crate::app::diff::DIFF_HEADER + 4.0,
+    );
+    let id = app.editor.active().unwrap().id;
+    let scroll_x = |app: &App| app.editor.active().unwrap().scroll_x;
+
+    app.scroll_target_by(ScrollTarget::Editor(id), at, false, (-200.0, 0.0));
+    paint(&mut app);
+    assert_eq!(scroll_x(&app), 200.0);
+    assert_eq!(app.scrollbar_shown(ScrollArea::DiffRightHorizontal), 1.0);
+    app.scroll_target_by(ScrollTarget::Editor(id), at, false, (0.0, -20.0));
+    paint(&mut app);
+    assert_eq!(scroll_x(&app), 200.0);
+
+    let bars = app.with_combined_section(i, |app| app.diff_hscroll());
+    let (track, thumb) = (bars.flatten().unwrap()).thumb(RIGHT, 200.0).unwrap();
+    let (x, y) = (thumb.x + thumb.w / 2.0, track.bottom() - 4.0);
+    app.on_mouse_move(x, y);
+    app.on_mouse_down(MouseButton::Left);
+    app.on_mouse_move(x + 40.0, y);
+    app.on_mouse_up(MouseButton::Left);
+    paint(&mut app);
+    assert!(scroll_x(&app) > 200.0);
+}
+
 /// 勾选式下按提交视图的顺序列出各段（已跟踪的更改在前，未跟踪的文件在后），每段比较上次提交
 /// 与工作区；F7 跨文件跳到下一处更改，F8 跳到下一个文件的段头，段头可以折叠。
 #[test]
