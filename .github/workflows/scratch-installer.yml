@@ -1,0 +1,79 @@
+name: Scratch · installer with a running Winc
+
+on:
+  push:
+    branches: [scratch/installer-running-winc]
+
+permissions:
+  contents: read
+
+jobs:
+  verify:
+    runs-on: windows-2022
+    timeout-minutes: 120
+    env:
+      CARGO_INCREMENTAL: 0
+      TARGET: x86_64-pc-windows-msvc
+      BASE: b44fe932
+    defaults:
+      run:
+        shell: pwsh
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+      - uses: actions/setup-node@v7
+        with:
+          node-version: "26.12.1"
+          package-manager-cache: false
+      - uses: dtolnay/rust-toolchain@stable
+        id: rust
+        with:
+          toolchain: "1.99.1"
+          targets: x86_64-pc-windows-msvc
+      - name: Configure build
+        run: |
+          "RUSTUP_TOOLCHAIN=${{ steps.rust.outputs.name }}" | Out-File -FilePath $env:GITHUB_ENV -Append
+          $env:WINC_UPDATE_PRIVATE_KEY = node -e "process.stdout.write(require('crypto').randomBytes(32).toString('base64'))"
+          node release/common/config.mjs --output "$env:RUNNER_TEMP/build-config.json"
+          if ($LASTEXITCODE -ne 0) { exit 1 }
+      - name: Compile
+        run: |
+          cargo build --release --locked --target $env:TARGET -p winc -p winc-pty
+          if ($LASTEXITCODE -ne 0) { exit 1 }
+          cargo xtask icons "target/$env:TARGET/release/bundle/icons"
+          if ($LASTEXITCODE -ne 0) { exit 1 }
+      # Only their presence is checked here.
+      - name: Stand-in remote servers and WSL watcher
+        run: |
+          New-Item -ItemType Directory -Force target/remote-server, target/x86_64-unknown-linux-musl/release | Out-Null
+          foreach ($name in 'winc-server-Linux-x86_64', 'winc-server-Linux-aarch64', 'winc-server-Darwin-arm64', 'winc-server-Darwin-x86_64', 'winc-server-Windows-x86_64', 'winc-server-Windows-aarch64') {
+            Set-Content "target/remote-server/$name" $name
+          }
+          Set-Content target/x86_64-unknown-linux-musl/release/winc-watch 'winc-watch'
+      - name: Fetch console host
+        run: ./release/windows/conpty.ps1 -Destination "target/$env:TARGET/release" -Target $env:TARGET
+      - name: Install native packaging tools
+        run: |
+          choco install nsis --version=3.11 --allow-downgrade --yes --no-progress
+          choco install wixtoolset --version=3.14.1 --allow-downgrade --yes --no-progress
+      - name: Bundle installers
+        run: |
+          ./release/windows/package.ps1 -Phase installers -Target $env:TARGET
+          ./release/windows/package.ps1 -Phase portable -Target $env:TARGET
+      - name: Verify installers and native updates
+        run: ./release/windows/verify.ps1 -Target $env:TARGET
+      - name: Build the installer from before the fix
+        run: |
+          git show "${env:BASE}:release/windows/installer.nsi" | Set-Content -Encoding utf8NoBOM "$env:RUNNER_TEMP/before.nsi"
+          $stage = "target/$env:TARGET/release/bundle/stage"
+          & "${env:ProgramFiles(x86)}\NSIS\makensis.exe" /V2 /INPUTCHARSET UTF8 /DVERSION=0.0.0 /DVIVERSION=0.0.0.0 "/DSOURCE=$((Resolve-Path $stage).Path)" "/DOUT_FILE=$env:RUNNER_TEMP\before-setup.exe" "$env:RUNNER_TEMP/before.nsi"
+          if ($LASTEXITCODE -ne 0) { exit 1 }
+      - name: Scenarios with a running Winc
+        run: ./.github/scratch/scenarios.ps1
+      - uses: actions/upload-artifact@v7
+        if: always()
+        with:
+          name: scratch-installer
+          path: ${{ runner.temp }}/scratch
+          if-no-files-found: warn
